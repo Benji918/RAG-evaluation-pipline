@@ -223,6 +223,7 @@ class LangfuseConfigurationTests(unittest.TestCase):
                     "LANGFUSE_PUBLIC_KEY": "test-public-key",
                     "LANGFUSE_SECRET_KEY": "test-secret-key",
                 },
+                clear=True,
             ),
         ):
             self.assertIsNone(get_langfuse_client())
@@ -240,6 +241,7 @@ class LangfuseConfigurationTests(unittest.TestCase):
                     "LANGFUSE_BASE_URL": "http://localhost:3000",
                     "CIRCLECI": "true",
                 },
+                clear=True,
             ),
             self.assertRaisesRegex(ValueError, "CircleCI container"),
         ):
@@ -260,6 +262,7 @@ class LangfuseConfigurationTests(unittest.TestCase):
                     "LANGFUSE_SECRET_KEY": "test-secret-key",
                     "LANGFUSE_HOST": "https://us.cloud.langfuse.com",
                 },
+                clear=True,
             ),
         ):
             os.environ.pop("LANGFUSE_BASE_URL", None)
