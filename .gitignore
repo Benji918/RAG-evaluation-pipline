@@ -1,5 +1,6 @@
 venv/
 */__pycache__/*
+__pycache__/
 rag_results.json
 ragas_results.csv
 .env

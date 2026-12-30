@@ -45,7 +45,6 @@ def run_evaluation() -> None:
         evaluator_llm = LLMProvider(
             os.getenv("RAG_JUDGE_MODEL", os.getenv("RAG_MODEL", "qwen-plus"))
         ).get_llm()
-        
 
         rag = RAGPipeline(
             llm=llm,
