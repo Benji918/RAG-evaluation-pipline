@@ -1,5 +1,4 @@
 import logging
-import math
 import os
 from pathlib import Path
 from typing import Any
@@ -26,12 +25,14 @@ CONTENT_FIELDS = (
 
 
 def _as_text(value: Any) -> str:
-    if value is None or (isinstance(value, float) and math.isnan(value)):
+    if value is None:
         return ""
     if isinstance(value, (list, tuple, set)):
         return ", ".join(filter(None, (_as_text(part) for part in value)))
     if isinstance(value, dict):
         return ", ".join(f"{key}: {_as_text(item)}" for key, item in value.items())
+    if pd.isna(value):
+        return ""
     return str(value).strip()
 
 
@@ -49,7 +50,7 @@ def _record_text(row: dict[str, Any], source_id: str) -> str:
 
 
 class AnimeDataLoader:
-    """Downloads the Kaggle anime sample and prepares catalog documents and eval queries."""
+    """Downloads the Kaggle anime sample and prepares searchable catalog documents."""
 
     def __init__(
         self,
@@ -61,7 +62,6 @@ class AnimeDataLoader:
     ) -> None:
         self.dataset_handle = dataset_handle
         self.sample_size = sample_size
-        self.query_sample_size = query_sample_size
         self.pdf_path = Path(pdf_path)
         self.text_splitter = RecursiveCharacterTextSplitter(
             chunk_size=chunk_size,

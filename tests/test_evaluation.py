@@ -1,10 +1,15 @@
+import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from datasets import Dataset
-from langchain_core.documents import Document
 from langchain_core.messages import AIMessage
+from langchain_core.embeddings import Embeddings
+from langchain_core.documents import Document
 
+from rag_pipeline.dataloader import AnimeDataLoader
 from rag_pipeline.evaluation_data import AnimeBenchmarkLoader
 from rag_pipeline.evaluator import RAGEvaluator
 from rag_pipeline.pipeline import RAGPipeline
@@ -30,15 +35,102 @@ class AnimeBenchmarkLoaderTests(unittest.TestCase):
                 },
             ]
         )
-        with patch("rag_pipeline.evaluation_data.load_dataset", return_value=rows) as load:
+        with (
+            patch("rag_pipeline.evaluation_data.load_dotenv") as load_dotenv,
+            patch("rag_pipeline.evaluation_data.load_dataset", return_value=rows) as load,
+            patch.dict(os.environ, {"HF_TOKEN": "test-token"}),
+        ):
             results = AnimeBenchmarkLoader(sample_size=2).load_data()
 
-        load.assert_called_once_with("IkSin/anime-persona-qa", split="test")
+        load_dotenv.assert_called_once_with(".env")
+        load.assert_called_once_with(
+            "IkSin/anime-persona-qa", split="test", token="test-token"
+        )
         self.assertEqual(len(results), 2)
-        self.assertEqual(results[0]["expected_character"], "Guide")
-        self.assertEqual(results[0]["expected_title"], "Sample Anime")
-        self.assertEqual(results[0]["case_id"], "anime-persona-test-00001")
-        self.assertNotIn("expected_source_id", results[0])
+        self.assertCountEqual(
+            [result["expected_character"] for result in results], ["Guide", "Companion"]
+        )
+        self.assertCountEqual(
+            [result["expected_title"] for result in results],
+            ["Sample Anime", "Another Anime"],
+        )
+        self.assertEqual(
+            {result["case_id"] for result in results},
+            {"anime-persona-test-00001", "anime-persona-test-00002"},
+        )
+        self.assertTrue(all("expected_source_id" not in result for result in results))
+
+    def test_records_are_chunked_and_exported_without_qa_benchmark_fields(self) -> None:
+        import pandas as pd
+
+        temporary_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary_directory.cleanup)
+        catalog = Path(temporary_directory.name)
+        pd.DataFrame(
+            [
+                {
+                    "Main Title": "Sample Show",
+                    "Official Title (en)": "Sample Anime",
+                    "Synopsis": "A catalog-only description.",
+                    "Tags": "adventure, fantasy",
+                    "Year": 2024,
+                }
+            ]
+        ).to_parquet(catalog / "anime.parquet")
+
+        with (
+            patch("rag_pipeline.dataloader.load_dotenv"),
+            patch(
+                "rag_pipeline.dataloader.dataset_download", return_value=str(catalog)
+            ),
+            patch.dict(os.environ, {"KAGGLE_TOKEN": ""}),
+        ):
+            documents = AnimeDataLoader(pdf_path=catalog / "catalog.pdf").load_data()
+
+        self.assertEqual(len(documents), 1)
+        self.assertIn("A catalog-only description.", documents[0].page_content)
+        self.assertEqual(documents[0].metadata["title"], "Sample Anime")
+        self.assertNotIn("question", documents[0].metadata)
+        self.assertTrue((catalog / "catalog.pdf").is_file())
+
+
+class ChromaPipelineTests(unittest.TestCase):
+    def test_retrieves_catalog_record_and_returns_its_citation(self) -> None:
+        class FakeEmbeddings(Embeddings):
+            def embed_documents(self, texts):
+                return [[1.0, 0.0] for _ in texts]
+
+            def embed_query(self, text):
+                return [1.0, 0.0]
+
+        class FakeChat:
+            def invoke(self, messages):
+                return AIMessage(content="A space adventure [ANIME-00001].")
+
+        with tempfile.TemporaryDirectory() as directory:
+            rag = RAGPipeline(
+                llm=FakeChat(),
+                embedding_provider=FakeEmbeddings(),
+                persist_directory=Path(directory) / "chroma",
+            )
+            document = Document(
+                page_content="Space adventure with a pilot and a crew.",
+                metadata={
+                    "source_id": "ANIME-00001",
+                    "title": "Sample Anime",
+                    "main_title": "Sample Show",
+                    "chunk_index": 0,
+                },
+            )
+            rag.build_vector_store([document])
+            result = rag.answer_question("Recommend a space anime")
+            rag.build_vector_store([document])
+            record_count = len(rag.vectorstore.get()["ids"])
+
+        self.assertEqual(result["retrieved_source_ids"], ["ANIME-00001"])
+        self.assertEqual(result["citations"], ["ANIME-00001"])
+        self.assertEqual(result["retrieved_titles"], ["Sample Anime", "Sample Show"])
+        self.assertEqual(record_count, 1)
 
 
 class CitationAndEvaluationTests(unittest.TestCase):

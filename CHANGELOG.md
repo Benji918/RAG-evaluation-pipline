@@ -14,6 +14,7 @@ Notable changes to this project are documented here.
 - Nested Langfuse traces, versioned prompt loading, benchmark dataset synchronization, and experiments.
 - CircleCI artifacts for the generated PDF, CSV, chart, and raw RAG results.
 - `.env.example` and comprehensive project setup, usage, evaluation, and data-attribution docs.
+- Authenticated Hugging Face benchmark downloads using `HF_TOKEN`.
 
 ### Changed
 

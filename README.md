@@ -88,6 +88,7 @@ Put your credentials in `.env`. Never commit it; it is ignored by Git.
 | `ALIBABA_EMBEDDING_MODEL` | No | Embedding model; defaults to `text-embedding-v3` |
 | `RAG_JUDGE_MODEL` | No | Groundedness judge model; defaults to `RAG_MODEL` |
 | `KAGGLE_TOKEN` | Yes | Kaggle API token used by KaggleHub |
+| `HF_TOKEN` | Recommended | Hugging Face Hub token, passed to `datasets.load_dataset` for authenticated benchmark downloads and higher rate limits |
 | `LANGFUSE_PUBLIC_KEY` | For Langfuse | Langfuse project public key |
 | `LANGFUSE_SECRET_KEY` | For Langfuse | Langfuse project secret key |
 | `LANGFUSE_BASE_URL` | For Langfuse | Langfuse host, for example `https://cloud.langfuse.com` |
@@ -184,6 +185,7 @@ context to the job:
 
 - `ALIBABA_API_KEY`
 - `KAGGLE_TOKEN`
+- `HF_TOKEN` (recommended to authenticate Hub requests and avoid anonymous rate limits)
 - `LANGFUSE_PUBLIC_KEY`
 - `LANGFUSE_SECRET_KEY`
 - `LANGFUSE_BASE_URL`

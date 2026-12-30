@@ -1,7 +1,9 @@
 import logging
+import os
 from typing import Any
 
 from datasets import load_dataset
+from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +29,12 @@ class AnimeBenchmarkLoader:
         self.seed = seed
 
     def load_data(self) -> list[dict[str, Any]]:
-        dataset = load_dataset(self.dataset_name, split=self.split)
+        load_dotenv(".env")
+        dataset = load_dataset(
+            self.dataset_name,
+            split=self.split,
+            token=os.getenv("HF_TOKEN"),
+        )
         required_fields = {"question", "description", "name", "anime"}
         missing_fields = required_fields.difference(dataset.column_names)
         if missing_fields:
