@@ -10,6 +10,10 @@ from langchain_core.language_models.chat_models import BaseChatModel
 
 logger = logging.getLogger(__name__)
 METRIC_COLUMNS = ["retrieval_title_hit_at_k", "groundedness", "citation_validity"]
+# 5 RAG answers (chat) + 5 groundedness judgments = 10 LLM calls per run.
+MAX_EVALUATION_RESULTS = 5
+# Langfuse's dataset_items.list endpoint rejects limit > 100; the SDK paginates automatically.
+LANGFUSE_DATASET_PAGE_SIZE = 100
 
 
 def _normalized_title(value: str) -> str:
@@ -78,8 +82,16 @@ class RAGEvaluator:
         if not rag_results:
             raise ValueError("Cannot evaluate an empty result set")
 
+        selected_results = rag_results[:MAX_EVALUATION_RESULTS]
+        if len(rag_results) > MAX_EVALUATION_RESULTS:
+            logger.info(
+                "Limiting evaluation to %s of %s results to cap judge LLM calls",
+                MAX_EVALUATION_RESULTS,
+                len(rag_results),
+            )
+
         rows = []
-        for result in rag_results:
+        for result in selected_results:
             retrieved_ids = set(result["retrieved_source_ids"])
             retrieved_titles = {
                 _normalized_title(title) for title in result["retrieved_titles"]
@@ -128,7 +140,7 @@ class RAGEvaluator:
 
         dataset_name = "anime-persona-qa-test"
         try:
-            dataset = self.langfuse.get_dataset(dataset_name, fetch_items_page_size=1000)
+            dataset = self.langfuse.get_dataset(dataset_name, fetch_items_page_size=LANGFUSE_DATASET_PAGE_SIZE)
         except NotFoundError:
             self.langfuse.create_dataset(
                 name=dataset_name,
@@ -142,15 +154,19 @@ class RAGEvaluator:
                     "license": "See the upstream dataset card",
                 },
             )
-            dataset = self.langfuse.get_dataset(dataset_name, fetch_items_page_size=1000)
+            dataset = self.langfuse.get_dataset(dataset_name, fetch_items_page_size=LANGFUSE_DATASET_PAGE_SIZE)
 
+        evaluation_case_ids = set(evaluation_rows["case_id"])
+        selected_results = [
+            result for result in rag_results if result["case_id"] in evaluation_case_ids
+        ]
         existing_ids = {item.id for item in dataset.items}
-        results_by_case = {item["case_id"]: item for item in rag_results}
+        results_by_case = {item["case_id"]: item for item in selected_results}
         scores_by_source = {
             row["case_id"]: row
             for row in evaluation_rows.to_dict(orient="records")
         }
-        for result in rag_results:
+        for result in selected_results:
             item_id = result["case_id"]
             if item_id not in existing_ids:
                 self.langfuse.create_dataset_item(
@@ -169,14 +185,21 @@ class RAGEvaluator:
                     metadata={"source": "IkSin/anime-persona-qa", "split": "test"},
                 )
 
-        dataset = self.langfuse.get_dataset(dataset_name, fetch_items_page_size=1000)
+        dataset = self.langfuse.get_dataset(dataset_name, fetch_items_page_size=LANGFUSE_DATASET_PAGE_SIZE)
 
         def task(*, item: Any, **_: Any) -> dict[str, Any]:
             item_input = item.input
             case_id = item_input["case_id"]
             if case_id in results_by_case:
                 return results_by_case[case_id]
-            return rag_pipeline.answer_question(item_input["question"])
+            # Avoid extra LLM calls for stale dataset items outside this run's evaluation sample.
+            return {
+                "answer": "",
+                "contexts": [],
+                "retrieved_titles": [],
+                "retrieved_source_ids": [],
+                "citations": [],
+            }
 
         def metric(name: str):
             def score(*, input: dict[str, Any], output: dict[str, Any], **_: Any) -> Any:
@@ -184,21 +207,21 @@ class RAGEvaluator:
                 if row is not None:
                     value = float(row[name])
                     comment = row["groundedness_reason"] if name == "groundedness" else ""
+                elif name == "groundedness":
+                    value, comment = 0.0, "Not evaluated in this run"
                 elif name == "retrieval_title_hit_at_k":
                     retrieved_titles = {
                         _normalized_title(title) for title in output["retrieved_titles"]
                     }
                     value = float(_normalized_title(input["expected_title"]) in retrieved_titles)
                     comment = "Expected anime title present in top-k retrieved records"
-                elif name == "citation_validity":
+                else:
                     citations = output["citations"]
                     value = float(
                         bool(citations)
                         and all(citation in output["retrieved_source_ids"] for citation in citations)
                     )
                     comment = "All citations resolve to retrieved catalog sources"
-                else:
-                    value, comment = self._score_groundedness(output)
                 return Evaluation(name=name, value=value, comment=comment)
 
             return score

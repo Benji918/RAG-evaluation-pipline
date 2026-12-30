@@ -183,6 +183,81 @@ class CitationAndEvaluationTests(unittest.TestCase):
         self.assertIn("case_id", frame.columns)
         self.assertNotIn("expected_source_id", frame.columns)
 
+    def test_caps_groundedness_judge_calls_at_five(self) -> None:
+        class CountingJudge:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def invoke(self, messages):
+                self.calls += 1
+                return AIMessage(content='{"score": 1.0, "reason": "Supported"}')
+
+        judge = CountingJudge()
+        evaluator = RAGEvaluator(judge)
+        results = [
+            {
+                "case_id": f"benchmark-{index}",
+                "question": "Tell me about this show",
+                "answer": "A supported answer [ANIME-00001]",
+                "expected_title": "The Sample Anime",
+                "expected_character": "Example Character",
+                "retrieved_titles": ["The Sample Anime"],
+                "retrieved_source_ids": ["ANIME-00001"],
+                "citations": ["ANIME-00001"],
+                "contexts": ["Source ID: ANIME-00001"],
+                "ground_truth": "An independent benchmark description.",
+            }
+            for index in range(8)
+        ]
+
+        frame = evaluator.evaluate_results(results)
+
+        self.assertEqual(judge.calls, 5)
+        self.assertEqual(len(frame), 5)
+
+    def test_langfuse_experiment_uses_valid_dataset_page_size(self) -> None:
+        import pandas as pd
+
+        class FakeLangfuse:
+            def __init__(self) -> None:
+                self.page_sizes: list[int] = []
+
+            def get_dataset(self, name, fetch_items_page_size=50):
+                self.page_sizes.append(fetch_items_page_size)
+                dataset = unittest.mock.Mock()
+                dataset.items = []
+                dataset.run_experiment.return_value.format.return_value = "experiment"
+                return dataset
+
+            def create_dataset(self, **kwargs) -> None:
+                pass
+
+            def create_dataset_item(self, **kwargs) -> None:
+                pass
+
+        langfuse = FakeLangfuse()
+        evaluator = RAGEvaluator(unittest.mock.Mock(), langfuse_client=langfuse)
+        evaluation_rows = pd.DataFrame([{"case_id": "benchmark-1", "groundedness": 1.0}])
+        rag_results = [
+            {
+                "case_id": "benchmark-1",
+                "question": "Tell me about this show",
+                "answer": "A supported answer [ANIME-00001]",
+                "expected_title": "The Sample Anime",
+                "expected_character": "Example Character",
+                "retrieved_titles": ["The Sample Anime"],
+                "retrieved_source_ids": ["ANIME-00001"],
+                "citations": ["ANIME-00001"],
+                "contexts": ["Source ID: ANIME-00001"],
+                "ground_truth": "An independent benchmark description.",
+            }
+        ]
+
+        evaluator.run_langfuse_experiment(evaluation_rows, rag_results, rag_pipeline=None)
+
+        self.assertTrue(langfuse.page_sizes)
+        self.assertTrue(all(0 < size <= 100 for size in langfuse.page_sizes))
+
 
 class ReportTests(unittest.TestCase):
     def test_writes_csv_and_chart(self) -> None:

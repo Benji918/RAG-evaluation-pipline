@@ -95,7 +95,7 @@ is ignored by Git.
 | `LANGFUSE_BASE_URL` | For Langfuse | Langfuse host, for example `https://cloud.langfuse.com` |
 | `LANGFUSE_PROMPT_LABEL` | No | Prompt deployment label; defaults to `production` |
 | `DOCUMENTS_SAMPLE_SIZE` | No | Number of catalog rows to index; defaults to `500` |
-| `QUERY_SAMPLE_SIZE` | No | Number of held-out test questions; defaults to `30` |
+| `QUERY_SAMPLE_SIZE` | No | Number of held-out test questions; defaults to `5` (5 chat + 5 judge LLM calls) |
 | `RETRIEVAL_TOP_K` | No | Number of Chroma records to retrieve; defaults to `5` |
 | `ARTIFACTS_DIR` | No | Generated PDF, database, CSV, chart, and JSON directory |
 

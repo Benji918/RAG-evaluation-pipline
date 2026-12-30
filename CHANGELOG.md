@@ -25,3 +25,5 @@ Notable changes to this project are documented here.
 - Replaced the FAISS/Dolly evaluation flow with a persistent Chroma anime RAG pipeline.
 - Updated CircleCI to install from `pyproject.toml` and run on Python 3.13.
 - Switched local embeddings to lightweight `sentence-transformers/all-MiniLM-L6-v2`, cached Hugging Face models in CircleCI, and raised the evaluation step's no-output timeout to 30 minutes.
+- Limited runs to 5 held-out questions (5 chat + 5 judge LLM calls = 10 total) through the evaluator cap and default query sample size.
+- Fixed Langfuse dataset fetching to use the API's maximum page size of 100 instead of 1000.

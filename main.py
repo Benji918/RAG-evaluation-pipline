@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 def run_evaluation() -> None:
     document_sample_size = int(os.getenv("DOCUMENTS_SAMPLE_SIZE", "500"))
-    query_sample_size = int(os.getenv("QUERY_SAMPLE_SIZE", "30"))
+    query_sample_size = int(os.getenv("QUERY_SAMPLE_SIZE", "5"))
     if document_sample_size < 1 or query_sample_size < 1:
         raise ValueError("DOCUMENTS_SAMPLE_SIZE and QUERY_SAMPLE_SIZE must be positive")
 

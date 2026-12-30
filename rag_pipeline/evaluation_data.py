@@ -18,7 +18,7 @@ class AnimeBenchmarkLoader:
         self,
         dataset_name: str = BENCHMARK_DATASET,
         split: str = BENCHMARK_SPLIT,
-        sample_size: int = 30,
+        sample_size: int = 5,
         seed: int = 42,
     ) -> None:
         if sample_size < 1:

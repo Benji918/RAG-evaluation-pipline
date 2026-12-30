@@ -19,8 +19,8 @@ parameters:
     description: "Number of anime catalog records to index."
   query_sample_size:
     type: integer
-    default: 30
-    description: "Number of independent test-set questions to evaluate."
+    default: 5
+    description: "Number of independent test-set questions to evaluate (5 chat + 5 judge LLM calls)."
   enable_langfuse:
     type: enum
     enum: ["false", "true"]
