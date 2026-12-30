@@ -15,6 +15,9 @@ Notable changes to this project are documented here.
 - CircleCI artifacts for the generated PDF, CSV, chart, and raw RAG results.
 - `.env.example` and comprehensive project setup, usage, evaluation, and data-attribution docs.
 - Authenticated Hugging Face benchmark downloads using `HF_TOKEN`.
+- CircleCI dependency installation through `uv sync --locked`.
+- Clear CircleCI validation for loopback Langfuse URLs and support for `LANGFUSE_HOST`.
+- Optional Langfuse tracing and remote experiments, disabled by default in CircleCI.
 
 ### Changed
 

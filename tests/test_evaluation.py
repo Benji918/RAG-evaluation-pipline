@@ -12,6 +12,7 @@ from langchain_core.documents import Document
 from rag_pipeline.dataloader import AnimeDataLoader
 from rag_pipeline.evaluation_data import AnimeBenchmarkLoader
 from rag_pipeline.evaluator import RAGEvaluator
+from rag_pipeline.monitoring import get_langfuse_client
 from rag_pipeline.pipeline import RAGPipeline
 
 
@@ -208,3 +209,61 @@ class ReportTests(unittest.TestCase):
             self.assertTrue(Path(csv_path).is_file())
             self.assertTrue(Path(chart_path).is_file())
             self.assertEqual(pd.read_csv(csv_path).loc[0, "groundedness"], 0.75)
+
+
+class LangfuseConfigurationTests(unittest.TestCase):
+    def test_can_disable_langfuse_even_when_credentials_are_present(self) -> None:
+        with (
+            patch("rag_pipeline.monitoring.load_dotenv"),
+            patch("langfuse.get_client") as get_client,
+            patch.dict(
+                os.environ,
+                {
+                    "LANGFUSE_ENABLED": "false",
+                    "LANGFUSE_PUBLIC_KEY": "test-public-key",
+                    "LANGFUSE_SECRET_KEY": "test-secret-key",
+                },
+            ),
+        ):
+            self.assertIsNone(get_langfuse_client())
+
+        get_client.assert_not_called()
+
+    def test_rejects_loopback_url_in_circleci_with_actionable_error(self) -> None:
+        with (
+            patch("rag_pipeline.monitoring.load_dotenv"),
+            patch.dict(
+                os.environ,
+                {
+                    "LANGFUSE_PUBLIC_KEY": "test-public-key",
+                    "LANGFUSE_SECRET_KEY": "test-secret-key",
+                    "LANGFUSE_BASE_URL": "http://localhost:3000",
+                    "CIRCLECI": "true",
+                },
+            ),
+            self.assertRaisesRegex(ValueError, "CircleCI container"),
+        ):
+            get_langfuse_client()
+
+    def test_uses_langfuse_host_alias_when_base_url_is_not_set(self) -> None:
+        client = unittest.mock.Mock()
+        with (
+            patch("rag_pipeline.monitoring.load_dotenv"),
+            patch(
+                "langfuse.get_client",
+                return_value=client,
+            ) as get_client,
+            patch.dict(
+                os.environ,
+                {
+                    "LANGFUSE_PUBLIC_KEY": "test-public-key",
+                    "LANGFUSE_SECRET_KEY": "test-secret-key",
+                    "LANGFUSE_HOST": "https://us.cloud.langfuse.com",
+                },
+            ),
+        ):
+            os.environ.pop("LANGFUSE_BASE_URL", None)
+            self.assertIs(get_langfuse_client(), client)
+
+        get_client.assert_called_once_with()
+        client.auth_check.assert_called_once_with()

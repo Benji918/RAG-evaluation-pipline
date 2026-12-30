@@ -69,14 +69,14 @@ not proof that the benchmark answer is incorrect.
 ```bash
 git clone https://github.com/Benji918/RAG-evaluation-pipline.git
 cd RAG-evaluation-pipline
-python3.13 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -e .
+uv sync --locked
 cp .env.example .env
 ```
 
-Put your credentials in `.env`. Never commit it; it is ignored by Git.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) if needed.
+`uv sync --locked` creates the project environment and installs the exact
+versions from `uv.lock`. Put your credentials in `.env`. Never commit it; it
+is ignored by Git.
 
 ### Configure
 
@@ -89,6 +89,7 @@ Put your credentials in `.env`. Never commit it; it is ignored by Git.
 | `RAG_JUDGE_MODEL` | No | Groundedness judge model; defaults to `RAG_MODEL` |
 | `KAGGLE_TOKEN` | Yes | Kaggle API token used by KaggleHub |
 | `HF_TOKEN` | Recommended | Hugging Face Hub token, passed to `datasets.load_dataset` for authenticated benchmark downloads and higher rate limits |
+| `LANGFUSE_ENABLED` | No | Set to `false` to disable Langfuse; defaults to enabled when keys are configured |
 | `LANGFUSE_PUBLIC_KEY` | For Langfuse | Langfuse project public key |
 | `LANGFUSE_SECRET_KEY` | For Langfuse | Langfuse project secret key |
 | `LANGFUSE_BASE_URL` | For Langfuse | Langfuse host, for example `https://cloud.langfuse.com` |
@@ -175,6 +176,9 @@ When all Langfuse keys are configured, the pipeline:
 If Langfuse keys are absent, local chat and evaluation still run; the program
 logs that remote tracing and experiments are disabled. Supplying only one key
 is an error.
+Set `LANGFUSE_ENABLED=false` to skip remote Langfuse connections even when
+keys are present. This is useful in CI when Langfuse is running only on a
+developer's machine.
 
 ## ⚙️ CircleCI
 
@@ -186,13 +190,20 @@ context to the job:
 - `ALIBABA_API_KEY`
 - `KAGGLE_TOKEN`
 - `HF_TOKEN` (recommended to authenticate Hub requests and avoid anonymous rate limits)
-- `LANGFUSE_PUBLIC_KEY`
-- `LANGFUSE_SECRET_KEY`
-- `LANGFUSE_BASE_URL`
+- `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, and `LANGFUSE_BASE_URL` only
+  when enabling remote Langfuse.
 
 CircleCI cannot read a developer's local `.env`; do not commit or upload that
 file. Langfuse variables are optional for a local run but must be configured in
 CircleCI to publish traces, datasets, and experiments.
+The `enable_langfuse` CircleCI pipeline parameter defaults to `false`, so the
+evaluation and report artifacts work without a hosted Langfuse server. Set it
+to `true` only when `LANGFUSE_BASE_URL` points to a server reachable from
+CircleCI and the Langfuse API keys are configured.
+Set `LANGFUSE_BASE_URL` to the URL that the CircleCI runner can reach. Do not
+copy a local `http://localhost:3000` self-hosted URL into CircleCI: `localhost`
+there refers to the CircleCI container, not your machine. Use your Langfuse
+Cloud region URL or an externally/network-accessible self-hosted URL.
 
 Pipeline parameters can override the chat, embedding, and judge model names,
 document count, and held-out query count. See
@@ -203,8 +214,8 @@ document count, and held-out query count. See
 Install the package in editable mode and run the focused tests:
 
 ```bash
-python -m pip install -e .
-python -m unittest discover -s tests -v
+uv sync --locked
+uv run --locked python -m unittest discover -s tests -v
 ```
 
 Please include focused regression tests with pull requests and avoid committing

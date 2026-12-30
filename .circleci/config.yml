@@ -21,12 +21,18 @@ parameters:
     type: integer
     default: 30
     description: "Number of independent test-set questions to evaluate."
+  enable_langfuse:
+    type: enum
+    enum: ["false", "true"]
+    default: "false"
+    description: "Enable remote Langfuse tracing and experiments when a reachable server is configured."
 
 jobs:
   rag_evaluation:
     docker:
       - image: cimg/python:3.13
     environment:
+      LANGFUSE_ENABLED: "<< pipeline.parameters.enable_langfuse >>"
       RAG_MODEL: "<< pipeline.parameters.chat_model >>"
       ALIBABA_EMBEDDING_MODEL: "<< pipeline.parameters.embedding_model >>"
       RAG_JUDGE_MODEL: "<< pipeline.parameters.evaluator_model >>"
@@ -35,14 +41,18 @@ jobs:
     steps:
       - checkout
       - run:
-          name: Install project dependencies
-          command: python -m pip install --upgrade pip && python -m pip install .
+          name: Install uv and sync locked dependencies
+          command: |
+            curl -LsSf https://astral.sh/uv/install.sh | sh
+            echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$BASH_ENV"
+            export PATH="$HOME/.local/bin:$PATH"
+            uv sync --locked
       - run:
           name: Run pipeline regression tests
-          command: python -m unittest discover -s tests -v
+          command: uv run --locked python -m unittest discover -s tests -v
       - run:
           name: Run anime RAG evaluation
-          command: python main.py
+          command: uv run --locked python main.py
       - store_artifacts:
           path: artifacts/anime_catalog_sample.pdf
           destination: anime_catalog_sample.pdf
