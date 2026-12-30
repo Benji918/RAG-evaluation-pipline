@@ -1,71 +1,81 @@
-import os
 import json
+import logging
+import os
+from pathlib import Path
 
-from rag_pipeline.model_provider import LLMProvider, EmbeddingProvider
-from rag_pipeline.dataloader import DollyDataLoader
+from dotenv import load_dotenv
+
+load_dotenv(".env")
+
+from rag_pipeline.dataloader import AnimeDataLoader
+from rag_pipeline.evaluation_data import AnimeBenchmarkLoader
+from rag_pipeline.evaluator import RAGEvaluator
+from rag_pipeline.model_provider import EmbeddingProvider, LLMProvider
+from rag_pipeline.monitoring import get_langfuse_client
 from rag_pipeline.pipeline import RAGPipeline
-from rag_pipeline.evaluator import RAGASEvaluator
+from rag_pipeline.reporting import write_evaluation_reports
 
-EMBEDDING_MODEL_NAME = os.getenv("EMBEDDING_MODEL_NAME", "BAAI/bge-base-en-v1.5")
-LLM_MODEL_NAME = os.getenv("LLM_MODEL_NAME", "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo")
-EVALUATOR_LLM_NAME = os.getenv("EVALUATOR_LLM_NAME", "Qwen/Qwen2.5-7B-Instruct-Turbo")
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
 
-DOCUMENTS_SAMPLE_SIZE = int(os.getenv("DOCUMENTS_SAMPLE_SIZE", 100))
-QUERY_SAMPLE_SIZE = int(os.getenv("QUERY_SAMPLE_SIZE", 5))
 
-print(f"EMBEDDING_MODEL_NAME: {EMBEDDING_MODEL_NAME}")
-print(f"LLM_MODEL_NAME: {LLM_MODEL_NAME}")
-print(f"EVALUATOR_LLM_NAME: {EVALUATOR_LLM_NAME}")
-print(f"DOCUMENTS_SAMPLE_SIZE: {DOCUMENTS_SAMPLE_SIZE}")
-print(f"QUERY_SAMPLE_SIZE: {QUERY_SAMPLE_SIZE}\n")
+def run_evaluation() -> None:
+    document_sample_size = int(os.getenv("DOCUMENTS_SAMPLE_SIZE", "500"))
+    query_sample_size = int(os.getenv("QUERY_SAMPLE_SIZE", "30"))
+    if document_sample_size < 1 or query_sample_size < 1:
+        raise ValueError("DOCUMENTS_SAMPLE_SIZE and QUERY_SAMPLE_SIZE must be positive")
 
-def run_evaluation():
-    # -- Load a partition of Dolly-15K dataset -- #
-    dataloader = DollyDataLoader(sample_size=DOCUMENTS_SAMPLE_SIZE)
-    documents_for_vectorstore, hf_dataset_for_queries = dataloader.load_data()
-    if len(hf_dataset_for_queries) == 0:
-        print("No samples found matching the criteria. Please check dataset name, category, and sample size.")
-        exit(1)
+    artifacts_dir = Path(os.getenv("ARTIFACTS_DIR", "artifacts"))
+    loader = AnimeDataLoader(
+        sample_size=document_sample_size,
+        pdf_path=artifacts_dir / "anime_catalog_sample.pdf",
+    )
+    documents = loader.load_data()
+    evaluation_queries = AnimeBenchmarkLoader(sample_size=query_sample_size).load_data()
+    if not evaluation_queries:
+        raise ValueError("The downloaded anime catalog produced no evaluation queries")
 
-    print(f"Number of documents loaded for vector store: {len(documents_for_vectorstore)}")
-    print(f"Number of evaluation samples from HF dataset (before query sampling): {len(hf_dataset_for_queries)}")
+    langfuse = get_langfuse_client()
+    try:
+        llm = LLMProvider(os.getenv("RAG_MODEL", "qwen-plus")).get_llm()
+        embeddings = EmbeddingProvider().get_embedding_provider()
+        evaluator_llm = LLMProvider(
+            os.getenv("RAG_JUDGE_MODEL", os.getenv("RAG_MODEL", "qwen-plus"))
+        ).get_llm()
+        
 
-    # -- Load Embedding and Chat LLM Models -- #
-    embedding_provider = EmbeddingProvider(model_name=EMBEDDING_MODEL_NAME).get_embedding_provider()
-    llm_provider = LLMProvider(model_name=LLM_MODEL_NAME).get_llm()
-    evaluator_llm_provider = LLMProvider(model_name=EVALUATOR_LLM_NAME).get_llm()
+        rag = RAGPipeline(
+            llm=llm,
+            embedding_provider=embeddings,
+            langfuse_client=langfuse,
+            persist_directory=artifacts_dir / "chroma_db",
+            search_k=int(os.getenv("RETRIEVAL_TOP_K", "5")),
+        )
+        rag.build_vector_store(documents)
+        rag_results = rag.run_queries(evaluation_queries)
 
-    # -- Set up RAG pipeline -- #
-    # -- Vectorizes and stores documents in FAISS knowlegde base. Then sets up a RetreivalQA chain -- #
-    # -- Given a query, it will get relevant chunks from vectorstoreand answer based on that context -- #
-    rag_pipeline = RAGPipeline(llm_provider, embedding_provider)
-    rag_pipeline.build_vector_store(documents_for_vectorstore)
-    rag_pipeline.setup_qa_chain()
+        artifacts_dir.mkdir(parents=True, exist_ok=True)
+        with (artifacts_dir / "rag_results.json").open("w", encoding="utf-8") as output_file:
+            json.dump(rag_results, output_file, indent=2, ensure_ascii=False)
 
-    print("Running queries from Dolly dataset and collecting data for RAGAS...")
-    rag_results = rag_pipeline.run_queries(hf_dataset_for_queries, QUERY_SAMPLE_SIZE)
-
-    with open("rag_results.json", "w") as _f:
-        json.dump(rag_results, _f, indent=4)
-        print("RAG query results saved to rag_results.json")
-
-    # -- Evalaute generated responses with specific RAGAS metrics. -- #
-    ragas_evaluator = RAGASEvaluator(evaluator_llm_provider)
-    evaluation_df = ragas_evaluator.evaluate_results(rag_results)
-
-    # -- Ragas returns a score for each sample, use mean for overall -- #
-    # -- The key values are auto-generated by RAGAS based on metric type -- #
-    faithfulness_score = evaluation_df["faithfulness"].mean() 
-    context_recall_score = evaluation_df["context_recall"].mean()
-    factual_correctness_score = evaluation_df["factual_correctness(mode=f1)"].mean()
-
-    print("\n--- RAGAS Evaluation Results ---")
-    print(f"Average Faithfulness Score: {faithfulness_score:.2f}")
-    print(f"Average Context Recall Score: {context_recall_score:.2f}")
-    print(f"Average Factual Correctness Score: {factual_correctness_score:.2f}")
-
-    evaluation_df.to_csv("ragas_results.csv", index=False)
-
+        evaluator = RAGEvaluator(evaluator_llm=evaluator_llm, langfuse_client=langfuse)
+        evaluation_df = evaluator.evaluate_results(rag_results)
+        evaluator.run_langfuse_experiment(evaluation_df, rag_results, rag)
+        csv_path, chart_path = write_evaluation_reports(evaluation_df, artifacts_dir)
+        logger.info("Evaluation CSV: %s", csv_path)
+        logger.info("Evaluation chart: %s", chart_path)
+        logger.info(
+            "Mean scores: %s",
+            evaluation_df[
+                ["retrieval_title_hit_at_k", "groundedness", "citation_validity"]
+            ].mean().round(3).to_dict(),
+        )
+    finally:
+        if langfuse is not None:
+            langfuse.flush()
 
 
 if __name__ == "__main__":

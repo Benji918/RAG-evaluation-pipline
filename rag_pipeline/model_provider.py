@@ -1,25 +1,47 @@
 import os
-from langchain_together import TogetherEmbeddings, ChatTogether
+
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+
+ALIBABA_BASE_URL = (
+    "https://ws-l8wcqnu61g33xnkv.us-east-1.maas.aliyuncs.com/compatible-mode/v1"
+)
+
+
+def _credentials() -> tuple[str, str]:
+    api_key = os.getenv("ALIBABA_API_KEY")
+    if not api_key:
+        raise ValueError("ALIBABA_API_KEY environment variable is required")
+    return api_key, os.getenv("ALIBABA_BASE_URL", ALIBABA_BASE_URL).rstrip("/")
+
 
 class LLMProvider:
-    """Manages the initialization of the LLM for the RAG pipeline"""
-    def __init__(self, model_name: str) -> None:
-        self.model_name = model_name
+    """Creates chat models through Alibaba's OpenAI-compatible endpoint."""
+
+    def __init__(self, model_name: str | None = None) -> None:
+        self.model_name = model_name or os.getenv("RAG_MODEL", "qwen-plus")
 
     def get_llm(self) -> BaseChatModel:
-        if "TOGETHER_API_KEY" not in os.environ:
-            raise ValueError("TOGETHER_API_KEY environment variable not set")
-        return ChatTogether(model=self.model_name)
+        api_key, base_url = _credentials()
+        return ChatOpenAI(
+            model=self.model_name,
+            api_key=api_key,
+            base_url=base_url,
+            temperature=0,
+        )
+
 
 class EmbeddingProvider:
-    """Manages the initialization of the Embedding model for vectorizing documents"""
+    """Creates embeddings through Alibaba's OpenAI-compatible endpoint."""
 
-    def __init__(self, model_name: str) -> None:
-        self.model_name = model_name
+    def __init__(self, model_name: str | None = None) -> None:
+        self.model_name = model_name or os.getenv("ALIBABA_EMBEDDING_MODEL", "text-embedding-v3")
 
     def get_embedding_provider(self) -> Embeddings:
-        if "TOGETHER_API_KEY" not in os.environ:
-            raise ValueError("TOGETHER_API_KEY environment variable not set")
-        return TogetherEmbeddings(model=self.model_name)
+        api_key, base_url = _credentials()
+        return OpenAIEmbeddings(
+            model=self.model_name,
+            api_key=api_key,
+            base_url=base_url,
+        )

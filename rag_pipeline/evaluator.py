@@ -1,38 +1,221 @@
-import typing as T
+import json
+import logging
+import math
+import re
+import unicodedata
+from typing import Any
+
 import pandas as pd
-from ragas import evaluate
-from ragas.metrics import Faithfulness, FactualCorrectness, LLMContextRecall
-from datasets import Dataset
 from langchain_core.language_models.chat_models import BaseChatModel
 
+logger = logging.getLogger(__name__)
+METRIC_COLUMNS = ["retrieval_title_hit_at_k", "groundedness", "citation_validity"]
 
-class RAGASEvaluator:
-    """Handles the evaluation of RAG pipeline results using RAGAS metrics"""
-    def __init__(self, evaluator_llm: BaseChatModel) -> None:
+
+def _normalized_title(value: str) -> str:
+    normalized = unicodedata.normalize("NFKC", value).casefold()
+    return "".join(character for character in normalized if character.isalnum())
+
+
+class RAGEvaluator:
+    """Scores catalog retrieval, answer grounding, and citation validity."""
+
+    def __init__(
+        self,
+        evaluator_llm: BaseChatModel,
+        langfuse_client: Any | None = None,
+    ) -> None:
         self.evaluator_llm = evaluator_llm
-        # -- Using relevant RAG metrics: Change as required -- #
-        self.metrics = [Faithfulness(), FactualCorrectness(), LLMContextRecall()]
+        self.langfuse = langfuse_client
 
-    def evaluate_results(self, rag_results: T.List[T.Dict[str, str]]) -> pd.DataFrame:
-        """
-        Performs RAGAS evaluation on the collected RAG results.
-        Args:
-            rag_results: A list of dictionaries containing 'question', 'answer', 'contexts', and 'ground_truth'.
-        Returns:
-            A pandas DataFrame with the RAGAS evaluation scores.
-        """
-        data = {
-            "question": [r["question"] for r in rag_results],
-            "answer": [r["answer"] for r in rag_results],
-            "contexts": [r["contexts"] for r in rag_results],
-            "ground_truth": [r["ground_truth"] for r in rag_results],
+    def _score_groundedness(self, result: dict[str, Any]) -> tuple[float, str]:
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "Judge whether the answer's factual claims are supported by the supplied "
+                    "anime catalog sources. Ignore style. Return only JSON with a numeric "
+                    '"score" from 0 to 1 and a short "reason". Give 1 only when claims are '
+                    "supported; give 0 for unsupported or contradicted claims. A clear statement "
+                    "that evidence is unavailable may score 1."
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"Question:\n{result['question']}\n\nAnswer:\n{result['answer']}\n\n"
+                    f"Retrieved catalog sources:\n{chr(10).join(result['contexts'])}"
+                ),
+            },
+        ]
+        if self.langfuse is None:
+            response = self.evaluator_llm.invoke(messages)
+        else:
+            with self.langfuse.start_as_current_observation(
+                as_type="generation",
+                name="judge-answer-groundedness",
+                model=getattr(self.evaluator_llm, "model_name", None),
+                input=messages,
+            ) as generation:
+                response = self.evaluator_llm.invoke(messages)
+                usage = getattr(response, "usage_metadata", None) or {}
+                generation.update(
+                    output=response.content,
+                    usage_details={
+                        "input": usage.get("input_tokens", 0),
+                        "output": usage.get("output_tokens", 0),
+                    },
+                )
+
+        content = response.content if isinstance(response.content, str) else str(response.content)
+        verdict = json.loads(content)
+        score = float(verdict["score"])
+        if not math.isfinite(score) or not 0 <= score <= 1:
+            raise ValueError(f"Groundedness score must be in [0, 1], got {score}")
+        return score, str(verdict["reason"])
+
+    def evaluate_results(self, rag_results: list[dict[str, Any]]) -> pd.DataFrame:
+        if not rag_results:
+            raise ValueError("Cannot evaluate an empty result set")
+
+        rows = []
+        for result in rag_results:
+            retrieved_ids = set(result["retrieved_source_ids"])
+            retrieved_titles = {
+                _normalized_title(title) for title in result["retrieved_titles"]
+            }
+            citations = result["citations"]
+            groundedness, reason = self._score_groundedness(result)
+            rows.append(
+                {
+                    "case_id": result["case_id"],
+                    "question": result["question"],
+                    "answer": result["answer"],
+                    "expected_title": result["expected_title"],
+                    "expected_character": result["expected_character"],
+                    "retrieved_titles": result["retrieved_titles"],
+                    "retrieved_source_ids": result["retrieved_source_ids"],
+                    "citations": citations,
+                    "contexts": result["contexts"],
+                    "ground_truth": result["ground_truth"],
+                    "retrieval_title_hit_at_k": float(
+                        _normalized_title(result["expected_title"]) in retrieved_titles
+                    ),
+                    "groundedness": groundedness,
+                    "groundedness_reason": reason,
+                    "citation_validity": float(
+                        bool(citations) and all(citation in retrieved_ids for citation in citations)
+                    ),
+                }
+            )
+
+        results = pd.DataFrame(rows)
+        logger.info("Mean evaluation scores: %s", results[METRIC_COLUMNS].mean().round(3).to_dict())
+        return results
+
+    def run_langfuse_experiment(
+        self,
+        evaluation_rows: pd.DataFrame,
+        rag_results: list[dict[str, Any]],
+        rag_pipeline: Any,
+    ) -> Any | None:
+        if self.langfuse is None:
+            logger.warning("Langfuse is not configured; skipping remote dataset and experiment sync")
+            return None
+
+        from langfuse import Evaluation
+        from langfuse.api.commons.errors.not_found_error import NotFoundError
+
+        dataset_name = "anime-persona-qa-test"
+        try:
+            dataset = self.langfuse.get_dataset(dataset_name, fetch_items_page_size=1000)
+        except NotFoundError:
+            self.langfuse.create_dataset(
+                name=dataset_name,
+                description=(
+                    "Held-out anime persona QA test split, separate from the Kaggle "
+                    "anime catalog used as the RAG knowledge base."
+                ),
+                metadata={
+                    "source": "IkSin/anime-persona-qa",
+                    "split": "test",
+                    "license": "See the upstream dataset card",
+                },
+            )
+            dataset = self.langfuse.get_dataset(dataset_name, fetch_items_page_size=1000)
+
+        existing_ids = {item.id for item in dataset.items}
+        results_by_case = {item["case_id"]: item for item in rag_results}
+        scores_by_source = {
+            row["case_id"]: row
+            for row in evaluation_rows.to_dict(orient="records")
         }
-        dataset = Dataset.from_dict(data)
+        for result in rag_results:
+            item_id = result["case_id"]
+            if item_id not in existing_ids:
+                self.langfuse.create_dataset_item(
+                    dataset_name=dataset_name,
+                    id=item_id,
+                    input={
+                        "question": result["question"],
+                        "case_id": item_id,
+                        "expected_title": result["expected_title"],
+                    },
+                    expected_output={
+                        "anime": result["expected_title"],
+                        "character": result["expected_character"],
+                        "description": result["ground_truth"],
+                    },
+                    metadata={"source": "IkSin/anime-persona-qa", "split": "test"},
+                )
 
-        print("Performing RAGAS evaluation...")
-        result = evaluate(
-            dataset=dataset,
-            metrics=self.metrics,
-            llm=self.evaluator_llm
+        dataset = self.langfuse.get_dataset(dataset_name, fetch_items_page_size=1000)
+
+        def task(*, item: Any, **_: Any) -> dict[str, Any]:
+            item_input = item.input
+            case_id = item_input["case_id"]
+            if case_id in results_by_case:
+                return results_by_case[case_id]
+            return rag_pipeline.answer_question(item_input["question"])
+
+        def metric(name: str):
+            def score(*, input: dict[str, Any], output: dict[str, Any], **_: Any) -> Any:
+                row = scores_by_source.get(input["case_id"])
+                if row is not None:
+                    value = float(row[name])
+                    comment = row["groundedness_reason"] if name == "groundedness" else ""
+                elif name == "retrieval_title_hit_at_k":
+                    retrieved_titles = {
+                        _normalized_title(title) for title in output["retrieved_titles"]
+                    }
+                    value = float(_normalized_title(input["expected_title"]) in retrieved_titles)
+                    comment = "Expected anime title present in top-k retrieved records"
+                elif name == "citation_validity":
+                    citations = output["citations"]
+                    value = float(
+                        bool(citations)
+                        and all(citation in output["retrieved_source_ids"] for citation in citations)
+                    )
+                    comment = "All citations resolve to retrieved catalog sources"
+                else:
+                    value, comment = self._score_groundedness(output)
+                return Evaluation(name=name, value=value, comment=comment)
+
+            return score
+
+        experiment = dataset.run_experiment(
+            name="anime-rag-evaluation",
+            description="Anime RAG evaluation on catalog-derived questions.",
+            task=task,
+            evaluators=[metric(name) for name in METRIC_COLUMNS],
+            metadata={
+                "benchmark": "IkSin/anime-persona-qa",
+                "split": "test",
+                "knowledge_base": "divyanshusingh369/aimi-anime-rag-and-receipts-dataset-sample",
+            },
         )
-        return result.to_pandas()
+        logger.info("Langfuse experiment completed: %s", experiment.format())
+        return experiment
+
+
+RAGASEvaluator = RAGEvaluator
