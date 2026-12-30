@@ -1,52 +1,57 @@
 version: 2.1
 
 parameters:
+  chat_model:
+    type: string
+    default: "qwen4-max"
+    description: "Alibaba chat model deployment name."
   embedding_model:
     type: string
-    default: "BAAI/bge-base-en-v1.5"
-    description: "Embedding model name for the RAG pipeline."
-  llm_model:
+    default: "text-embedding-v3"
+    description: "Alibaba embedding model deployment name."
+  evaluator_model:
     type: string
-    default: "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo"
-    description: "LLM model name for the RAG pipeline."
-  evaluator_llm_model:
-    type: string
-    default: "Qwen/Qwen2.5-7B-Instruct-Turbo"
-    description: "LLM model name used by RAGAS for evaluation metrics."
+    default: "qwen3.8-flash"
+    description: "Alibaba model used to judge answer groundedness."
   doc_sample_size:
     type: integer
-    default: 100
-    description: "Number of documents to sample from Dolly dataset for vector store."
+    default: 500
+    description: "Number of anime catalog records to index."
   query_sample_size:
     type: integer
-    default: 5
-    description: "Number of queries to sample from Dolly dataset for evaluation."
+    default: 30
+    description: "Number of independent test-set questions to evaluate."
 
 jobs:
   rag_evaluation:
     docker:
-      - image: cimg/python:3.10
+      - image: cimg/python:3.13
+    environment:
+      RAG_MODEL: "<< pipeline.parameters.chat_model >>"
+      ALIBABA_EMBEDDING_MODEL: "<< pipeline.parameters.embedding_model >>"
+      RAG_JUDGE_MODEL: "<< pipeline.parameters.evaluator_model >>"
+      DOCUMENTS_SAMPLE_SIZE: "<< pipeline.parameters.doc_sample_size >>"
+      QUERY_SAMPLE_SIZE: "<< pipeline.parameters.query_sample_size >>"
     steps:
       - checkout
       - run:
-          name: Install dependencies
-          command: pip install -r requirements.txt
+          name: Install project dependencies
+          command: python -m pip install --upgrade pip && python -m pip install .
       - run:
-          name: Run RAGAS Evaluation
-          # Passes parameters to Python process execution environment. Overrides default values.
-          command: |
-            EMBEDDING_MODEL_NAME="<< pipeline.parameters.embedding_model >>" \
-            LLM_MODEL_NAME="<< pipeline.parameters.llm_model >>" \
-            EVALUATOR_LLM_NAME="<< pipeline.parameters.evaluator_llm_model >>" \
-            DOCUMENTS_SAMPLE_SIZE="<< pipeline.parameters.doc_sample_size >>" \
-            QUERY_SAMPLE_SIZE="<< pipeline.parameters.query_sample_size >>" \
-            python3 main.py
+          name: Run anime RAG evaluation
+          command: python main.py
       - store_artifacts:
-          path: ragas_results.csv
-          destination: ragas_evaluation_results
+          path: artifacts/anime_catalog_sample.pdf
+          destination: anime_catalog_sample.pdf
       - store_artifacts:
-          path: rag_results.json
-          destination: rag_raw_results
+          path: artifacts/anime_rag_evaluation.csv
+          destination: anime_rag_evaluation.csv
+      - store_artifacts:
+          path: artifacts/anime_rag_evaluation.png
+          destination: anime_rag_evaluation.png
+      - store_artifacts:
+          path: artifacts/rag_results.json
+          destination: rag_results.json
 
 workflows:
   pipeline:
