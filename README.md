@@ -24,7 +24,7 @@ benchmark**:
 - 🧪 A held-out Anime Persona QA test split, separate from the indexed catalog.
 - 📏 Retrieval title hit@k, answer groundedness, and citation-validity metrics.
 - 📊 Per-question CSV results and a summary chart.
-- 🧠 Alibaba chat and judge models with local BAAI BGE-M3 embeddings via Sentence Transformers.
+- 🧠 Alibaba chat and judge models with local `sentence-transformers/all-MiniLM-L6-v2` embeddings via Sentence Transformers.
 - 📈 Nested Langfuse traces for retrieval, answer generation, and groundedness judging.
 - 🗂️ Versioned Langfuse prompts, dataset items, experiments, and scores.
 - ⚙️ CircleCI evaluation with generated reports stored as build artifacts.
@@ -35,7 +35,7 @@ benchmark**:
 Kaggle anime catalog (Parquet)
         │
         ├── attributed PDF: artifacts/anime_catalog_sample.pdf
-        └── records → chunks → Alibaba embeddings → persistent Chroma
+        └── records → chunks → local Sentence Transformers embeddings → persistent Chroma
                                                   │
 Held-out Anime Persona QA test split ── question ─┤
                                                   ├── retrieved sources
@@ -85,7 +85,7 @@ is ignored by Git.
 | `ALIBABA_API_KEY` | Yes | Alibaba OpenAI-compatible API credential |
 | `ALIBABA_BASE_URL` | No | Defaults to the MaaS endpoint supplied for this project |
 | `RAG_MODEL` | No | Chat model name; defaults to `qwen-plus` |
-| `EMBEDDING_MODEL_NAME` | No | Local Sentence Transformers model; defaults to `BAAI/bge-m3` |
+| `EMBEDDING_MODEL_NAME` | No | Local Sentence Transformers model; defaults to `sentence-transformers/all-MiniLM-L6-v2` |
 | `RAG_JUDGE_MODEL` | No | Groundedness judge model; defaults to `RAG_MODEL` |
 | `KAGGLE_TOKEN` | Yes | Kaggle API token used by KaggleHub |
 | `HF_TOKEN` | Recommended | Hugging Face Hub token, passed to `datasets.load_dataset` for authenticated benchmark downloads and higher rate limits |
@@ -100,11 +100,13 @@ is ignored by Git.
 | `ARTIFACTS_DIR` | No | Generated PDF, database, CSV, chart, and JSON directory |
 
 The chat and groundedness judge use Alibaba's OpenAI-compatible chat endpoint.
-Embeddings use BAAI BGE-M3 locally through Sentence Transformers; the model is
-downloaded from Hugging Face on first use. Set `HF_TOKEN` to authenticate that
-download and reduce anonymous Hub rate limits. The first run downloads several
-gigabytes of model weights and runs inference on CPU unless a supported
-accelerator is available.
+Embeddings use `sentence-transformers/all-MiniLM-L6-v2` locally through Sentence
+Transformers; the ~90 MB model is downloaded from Hugging Face on first use and
+cached in `~/.cache/huggingface/hub`. Set `HF_TOKEN` to authenticate that
+download and reduce anonymous Hub rate limits. Inference runs on CPU unless a
+supported accelerator is available; a larger `EMBEDDING_MODEL_NAME` can be set
+via CircleCI pipeline parameters or the environment, at the cost of slower CPU
+indexing.
 
 The Kaggle sample is licensed **CC BY-NC-SA 4.0**. The generated PDF includes
 dataset attribution and license information. Review the upstream
@@ -184,8 +186,10 @@ developer's machine.
 
 ## ⚙️ CircleCI
 
-The CircleCI job installs the project from `pyproject.toml`, runs `main.py`,
-and stores the generated PDF, CSV, chart, and raw results as build artifacts.
+The CircleCI job installs the project from `pyproject.toml`, caches the Hugging
+Face model directory (`~/.cache/huggingface/hub`) between builds, runs `main.py`
+with a 30-minute no-output timeout, and stores the generated PDF, CSV, chart, and
+raw results as build artifacts.
 Configure these as CircleCI project environment variables or attach a CircleCI
 context to the job:
 

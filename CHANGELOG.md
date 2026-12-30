@@ -24,3 +24,4 @@ Notable changes to this project are documented here.
 - Switched model and embedding providers to Alibaba's OpenAI-compatible endpoint.
 - Replaced the FAISS/Dolly evaluation flow with a persistent Chroma anime RAG pipeline.
 - Updated CircleCI to install from `pyproject.toml` and run on Python 3.13.
+- Switched local embeddings to lightweight `sentence-transformers/all-MiniLM-L6-v2`, cached Hugging Face models in CircleCI, and raised the evaluation step's no-output timeout to 30 minutes.

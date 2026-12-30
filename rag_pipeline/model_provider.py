@@ -34,10 +34,12 @@ class LLMProvider:
 
 
 class EmbeddingProvider:
-    """Creates normalized BGE-M3 embeddings locally with Sentence Transformers."""
+    """Creates normalized embeddings locally with a lightweight Sentence Transformers model."""
 
     def __init__(self, model_name: str | None = None) -> None:
-        self.model_name = model_name or os.getenv("EMBEDDING_MODEL_NAME", "BAAI/bge-m3")
+        self.model_name = model_name or os.getenv(
+            "EMBEDDING_MODEL_NAME", "sentence-transformers/all-MiniLM-L6-v2"
+        )
 
     def get_embedding_provider(self) -> Embeddings:
         model_kwargs = {}

@@ -41,7 +41,10 @@ def run_evaluation() -> None:
     langfuse = get_langfuse_client()
     try:
         llm = LLMProvider(os.getenv("RAG_MODEL", "qwen-plus")).get_llm()
-        embeddings = EmbeddingProvider().get_embedding_provider()
+        embedding_provider = EmbeddingProvider()
+        logger.info("Loading embedding model %s", embedding_provider.model_name)
+        embeddings = embedding_provider.get_embedding_provider()
+        logger.info("Embedding model loaded")
         evaluator_llm = LLMProvider(
             os.getenv("RAG_JUDGE_MODEL", os.getenv("RAG_MODEL", "qwen-plus"))
         ).get_llm()
@@ -53,7 +56,9 @@ def run_evaluation() -> None:
             persist_directory=artifacts_dir / "chroma_db",
             search_k=int(os.getenv("RETRIEVAL_TOP_K", "5")),
         )
+        logger.info("Building vector store for %s catalog chunks", len(documents))
         rag.build_vector_store(documents)
+        logger.info("Running %s evaluation queries", len(evaluation_queries))
         rag_results = rag.run_queries(evaluation_queries)
 
         artifacts_dir.mkdir(parents=True, exist_ok=True)

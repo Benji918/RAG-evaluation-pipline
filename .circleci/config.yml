@@ -7,7 +7,7 @@ parameters:
     description: "Alibaba chat model deployment name."
   embedding_model:
     type: string
-    default: "BAAI/bge-m3"
+    default: "sentence-transformers/all-MiniLM-L6-v2"
     description: "Hugging Face Sentence Transformers embedding model ID."
   evaluator_model:
     type: string
@@ -40,6 +40,10 @@ jobs:
       QUERY_SAMPLE_SIZE: "<< pipeline.parameters.query_sample_size >>"
     steps:
       - checkout
+      - restore_cache:
+          keys:
+            - hf-hub-v1-{{ checksum "uv.lock" }}
+            - hf-hub-v1-
       - run:
           name: Install uv and sync locked dependencies
           command: |
@@ -52,7 +56,13 @@ jobs:
           command: uv run --locked python -m unittest discover -s tests -v
       - run:
           name: Run anime RAG evaluation
+          no_output_timeout: 30m
           command: uv run --locked python main.py
+      - save_cache:
+          when: always
+          key: hf-hub-v1-{{ checksum "uv.lock" }}
+          paths:
+            - ~/.cache/huggingface/hub
       - store_artifacts:
           path: artifacts/anime_catalog_sample.pdf
           destination: anime_catalog_sample.pdf
