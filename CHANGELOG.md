@@ -1,0 +1,22 @@
+# Changelog
+
+Notable changes to this project are documented here.
+
+## [Unreleased]
+
+### Added
+
+- Kaggle anime catalog download, structured document chunking, and attributed PDF export.
+- Persistent LangChain-Chroma vector storage and an interactive cited anime assistant.
+- Independent Anime Persona QA `test` split for evaluation instead of reusing knowledge-base rows.
+- Retrieval title hit@k, groundedness, and citation-validity evaluation metrics.
+- CSV and chart reporting for per-question results and aggregate scores.
+- Nested Langfuse traces, versioned prompt loading, benchmark dataset synchronization, and experiments.
+- CircleCI artifacts for the generated PDF, CSV, chart, and raw RAG results.
+- `.env.example` and comprehensive project setup, usage, evaluation, and data-attribution docs.
+
+### Changed
+
+- Switched model and embedding providers to Alibaba's OpenAI-compatible endpoint.
+- Replaced the FAISS/Dolly evaluation flow with a persistent Chroma anime RAG pipeline.
+- Updated CircleCI to install from `pyproject.toml` and run on Python 3.13.
