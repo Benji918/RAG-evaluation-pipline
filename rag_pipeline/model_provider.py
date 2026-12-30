@@ -2,7 +2,8 @@ import os
 
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_openai import ChatOpenAI
 
 ALIBABA_BASE_URL = (
     "https://ws-l8wcqnu61g33xnkv.us-east-1.maas.aliyuncs.com/compatible-mode/v1"
@@ -33,15 +34,17 @@ class LLMProvider:
 
 
 class EmbeddingProvider:
-    """Creates embeddings through Alibaba's OpenAI-compatible endpoint."""
+    """Creates normalized BGE-M3 embeddings locally with Sentence Transformers."""
 
     def __init__(self, model_name: str | None = None) -> None:
-        self.model_name = model_name or os.getenv("ALIBABA_EMBEDDING_MODEL", "text-embedding-v3")
+        self.model_name = model_name or os.getenv("EMBEDDING_MODEL_NAME", "BAAI/bge-m3")
 
     def get_embedding_provider(self) -> Embeddings:
-        api_key, base_url = _credentials()
-        return OpenAIEmbeddings(
-            model=self.model_name,
-            api_key=api_key,
-            base_url=base_url,
+        model_kwargs = {}
+        if token := os.getenv("HF_TOKEN"):
+            model_kwargs["token"] = token
+        return HuggingFaceEmbeddings(
+            model_name=self.model_name,
+            model_kwargs=model_kwargs,
+            encode_kwargs={"normalize_embeddings": True},
         )

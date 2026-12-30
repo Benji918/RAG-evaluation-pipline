@@ -24,7 +24,7 @@ benchmark**:
 - 🧪 A held-out Anime Persona QA test split, separate from the indexed catalog.
 - 📏 Retrieval title hit@k, answer groundedness, and citation-validity metrics.
 - 📊 Per-question CSV results and a summary chart.
-- 🧠 Alibaba chat and embedding models through the configured OpenAI-compatible endpoint.
+- 🧠 Alibaba chat and judge models with local BAAI BGE-M3 embeddings via Sentence Transformers.
 - 📈 Nested Langfuse traces for retrieval, answer generation, and groundedness judging.
 - 🗂️ Versioned Langfuse prompts, dataset items, experiments, and scores.
 - ⚙️ CircleCI evaluation with generated reports stored as build artifacts.
@@ -85,7 +85,7 @@ is ignored by Git.
 | `ALIBABA_API_KEY` | Yes | Alibaba OpenAI-compatible API credential |
 | `ALIBABA_BASE_URL` | No | Defaults to the MaaS endpoint supplied for this project |
 | `RAG_MODEL` | No | Chat model name; defaults to `qwen-plus` |
-| `ALIBABA_EMBEDDING_MODEL` | No | Embedding model; defaults to `text-embedding-v3` |
+| `EMBEDDING_MODEL_NAME` | No | Local Sentence Transformers model; defaults to `BAAI/bge-m3` |
 | `RAG_JUDGE_MODEL` | No | Groundedness judge model; defaults to `RAG_MODEL` |
 | `KAGGLE_TOKEN` | Yes | Kaggle API token used by KaggleHub |
 | `HF_TOKEN` | Recommended | Hugging Face Hub token, passed to `datasets.load_dataset` for authenticated benchmark downloads and higher rate limits |
@@ -99,10 +99,12 @@ is ignored by Git.
 | `RETRIEVAL_TOP_K` | No | Number of Chroma records to retrieve; defaults to `5` |
 | `ARTIFACTS_DIR` | No | Generated PDF, database, CSV, chart, and JSON directory |
 
-The configured Alibaba base URL must expose both the OpenAI-compatible
-`/chat/completions` and `/embeddings` APIs for the selected model names. If the
-MaaS deployment only supports chat completions, configure a compatible Alibaba
-embedding deployment/base URL before indexing.
+The chat and groundedness judge use Alibaba's OpenAI-compatible chat endpoint.
+Embeddings use BAAI BGE-M3 locally through Sentence Transformers; the model is
+downloaded from Hugging Face on first use. Set `HF_TOKEN` to authenticate that
+download and reduce anonymous Hub rate limits. The first run downloads several
+gigabytes of model weights and runs inference on CPU unless a supported
+accelerator is available.
 
 The Kaggle sample is licensed **CC BY-NC-SA 4.0**. The generated PDF includes
 dataset attribution and license information. Review the upstream

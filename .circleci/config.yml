@@ -7,8 +7,8 @@ parameters:
     description: "Alibaba chat model deployment name."
   embedding_model:
     type: string
-    default: "text-embedding-v3"
-    description: "Alibaba embedding model deployment name."
+    default: "BAAI/bge-m3"
+    description: "Hugging Face Sentence Transformers embedding model ID."
   evaluator_model:
     type: string
     default: "qwen3.8-flash"
@@ -34,7 +34,7 @@ jobs:
     environment:
       LANGFUSE_ENABLED: "<< pipeline.parameters.enable_langfuse >>"
       RAG_MODEL: "<< pipeline.parameters.chat_model >>"
-      ALIBABA_EMBEDDING_MODEL: "<< pipeline.parameters.embedding_model >>"
+      EMBEDDING_MODEL_NAME: "<< pipeline.parameters.embedding_model >>"
       RAG_JUDGE_MODEL: "<< pipeline.parameters.evaluator_model >>"
       DOCUMENTS_SAMPLE_SIZE: "<< pipeline.parameters.doc_sample_size >>"
       QUERY_SAMPLE_SIZE: "<< pipeline.parameters.query_sample_size >>"
