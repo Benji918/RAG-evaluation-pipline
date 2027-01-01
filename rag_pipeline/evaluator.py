@@ -9,7 +9,12 @@ import pandas as pd
 from langchain_core.language_models.chat_models import BaseChatModel
 
 logger = logging.getLogger(__name__)
-METRIC_COLUMNS = ["retrieval_title_hit_at_k", "groundedness", "citation_validity"]
+METRIC_COLUMNS = [
+    "retrieval_title_hit_at_k",
+    "ground_truth_match",
+    "groundedness",
+    "citation_validity",
+]
 # 5 RAG answers (chat) + 5 groundedness judgments = 10 LLM calls per run.
 MAX_EVALUATION_RESULTS = 5
 # Langfuse's dataset_items.list endpoint rejects limit > 100; the SDK paginates automatically.
@@ -97,6 +102,14 @@ class RAGEvaluator:
                 _normalized_title(title) for title in result["retrieved_titles"]
             }
             citations = result["citations"]
+            expected_answers = [
+                str(answer)
+                for answer in result.get("expected_answers", [])
+                if str(answer).strip()
+            ]
+            if not expected_answers and result.get("ground_truth"):
+                expected_answers = [str(result["ground_truth"])]
+            expected_source_ids = result.get("expected_source_ids", [])
             groundedness, reason = self._score_groundedness(result)
             rows.append(
                 {
@@ -105,6 +118,9 @@ class RAGEvaluator:
                     "answer": result["answer"],
                     "expected_title": result["expected_title"],
                     "expected_character": result["expected_character"],
+                    "expected_answers": expected_answers,
+                    "expected_source_ids": expected_source_ids,
+                    "evaluation_type": result.get("evaluation_type", ""),
                     "retrieved_titles": result["retrieved_titles"],
                     "retrieved_source_ids": result["retrieved_source_ids"],
                     "citations": citations,
@@ -113,10 +129,25 @@ class RAGEvaluator:
                     "retrieval_title_hit_at_k": float(
                         _normalized_title(result["expected_title"]) in retrieved_titles
                     ),
+                    "ground_truth_match": float(
+                        bool(expected_answers)
+                        and all(
+                            _normalized_title(expected) in _normalized_title(result["answer"])
+                            for expected in expected_answers
+                        )
+                    ),
                     "groundedness": groundedness,
                     "groundedness_reason": reason,
                     "citation_validity": float(
-                        bool(citations) and all(citation in retrieved_ids for citation in citations)
+                        bool(citations)
+                        and all(citation in retrieved_ids for citation in citations)
+                        and (
+                            not expected_source_ids
+                            or any(
+                                citation in expected_source_ids
+                                for citation in citations
+                            )
+                        )
                     ),
                 }
             )
@@ -138,20 +169,24 @@ class RAGEvaluator:
         from langfuse import Evaluation
         from langfuse.api.commons.errors.not_found_error import NotFoundError
 
-        dataset_name = "anime-persona-qa-test"
+        dataset_name = "anime-csv-grounded-evaluation"
         try:
             dataset = self.langfuse.get_dataset(dataset_name, fetch_items_page_size=LANGFUSE_DATASET_PAGE_SIZE)
         except NotFoundError:
             self.langfuse.create_dataset(
                 name=dataset_name,
                 description=(
-                    "Held-out anime persona QA test split, separate from the Kaggle "
-                    "anime catalog used as the RAG knowledge base."
+                    "CSV-grounded character, nickname, and recommendation cases sourced "
+                    "from the Kaggle anime dataset."
                 ),
                 metadata={
-                    "source": "IkSin/anime-persona-qa",
-                    "split": "test",
-                    "license": "See the upstream dataset card",
+                    "source": "neelagiriaditya/anime-dataset-jan-1917-to-oct-2025",
+                    "files": [
+                        "character_anime_works.csv",
+                        "character_nicknames.csv",
+                        "characters.csv",
+                        "recommendations.csv",
+                    ],
                 },
             )
             dataset = self.langfuse.get_dataset(dataset_name, fetch_items_page_size=LANGFUSE_DATASET_PAGE_SIZE)
@@ -175,14 +210,20 @@ class RAGEvaluator:
                     input={
                         "question": result["question"],
                         "case_id": item_id,
+                        "evaluation_type": result["evaluation_type"],
                         "expected_title": result["expected_title"],
+                        "expected_source_ids": result["expected_source_ids"],
                     },
                     expected_output={
                         "anime": result["expected_title"],
                         "character": result["expected_character"],
                         "description": result["ground_truth"],
+                        "answers": result["expected_answers"],
+                        "source_ids": result["expected_source_ids"],
                     },
-                    metadata={"source": "IkSin/anime-persona-qa", "split": "test"},
+                    metadata={
+                        "source": "neelagiriaditya/anime-dataset-jan-1917-to-oct-2025"
+                    },
                 )
 
         dataset = self.langfuse.get_dataset(dataset_name, fetch_items_page_size=LANGFUSE_DATASET_PAGE_SIZE)
@@ -199,6 +240,7 @@ class RAGEvaluator:
                 "retrieved_titles": [],
                 "retrieved_source_ids": [],
                 "citations": [],
+                "expected_answers": item.expected_output.get("answers", []),
             }
 
         def metric(name: str):
@@ -215,13 +257,30 @@ class RAGEvaluator:
                     }
                     value = float(_normalized_title(input["expected_title"]) in retrieved_titles)
                     comment = "Expected anime title present in top-k retrieved records"
+                elif name == "ground_truth_match":
+                    expected_answers = output.get("expected_answers", [])
+                    normalized_answer = _normalized_title(output["answer"])
+                    value = float(
+                        bool(expected_answers)
+                        and all(
+                            _normalized_title(expected) in normalized_answer
+                            for expected in expected_answers
+                            if expected
+                        )
+                    )
+                    comment = "Every CSV-grounded expected answer appears in the RAG answer"
                 else:
                     citations = output["citations"]
+                    expected_source_ids = input.get("expected_source_ids", [])
                     value = float(
                         bool(citations)
                         and all(citation in output["retrieved_source_ids"] for citation in citations)
+                        and (
+                            not expected_source_ids
+                            or any(citation in expected_source_ids for citation in citations)
+                        )
                     )
-                    comment = "All citations resolve to retrieved catalog sources"
+                    comment = "Citations resolve to retrieved sources and include expected evidence"
                 return Evaluation(name=name, value=value, comment=comment)
 
             return score
@@ -232,9 +291,8 @@ class RAGEvaluator:
             task=task,
             evaluators=[metric(name) for name in METRIC_COLUMNS],
             metadata={
-                "benchmark": "IkSin/anime-persona-qa",
-                "split": "test",
-                "knowledge_base": "divyanshusingh369/aimi-anime-rag-and-receipts-dataset-sample",
+                "benchmark": "neelagiriaditya/anime-dataset-jan-1917-to-oct-2025",
+                "knowledge_base": "neelagiriaditya/anime-dataset-jan-1917-to-oct-2025",
             },
         )
         logger.info("Langfuse experiment completed: %s", experiment.format())

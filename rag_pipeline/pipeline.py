@@ -23,7 +23,7 @@ CHAT_PROMPT = [
             "recommendations using only the supplied catalog context. For recommendations, "
             "explain which supplied genres, themes, or synopsis details make each title relevant. "
             "Cite every factual claim with its exact source ID in square brackets, such as "
-            "[ANIME-00001]. Never invent titles, ratings, release years, plot details, or citations. "
+            "[ANIME-2928]. Never invent titles, ratings, release years, plot details, or citations. "
             "If the catalog does not contain enough evidence, say so clearly.\n\n"
             "Catalog context:\n{{context}}"
         ),
@@ -219,7 +219,7 @@ class RAGPipeline:
                     for document in documents
                     for title in (
                         str(document.metadata["title"]),
-                        str(document.metadata.get("main_title", "")),
+                        str(document.metadata.get("title_japanese", "")),
                     )
                     if title
                 )
@@ -231,7 +231,7 @@ class RAGPipeline:
     def _extract_citations(answer: str) -> list[str]:
         import re
 
-        return list(dict.fromkeys(re.findall(r"\[(ANIME-\d{5})\]", answer)))
+        return list(dict.fromkeys(re.findall(r"\[(ANIME-\d+)\]", answer)))
 
     def run_queries(self, queries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         results = []
@@ -242,6 +242,9 @@ class RAGPipeline:
                 expected_title=item["expected_title"],
                 expected_character=item["expected_character"],
                 ground_truth=item["ground_truth"],
+                expected_answers=item.get("expected_answers", [item["ground_truth"]]),
+                expected_source_ids=item.get("expected_source_ids", []),
+                evaluation_type=item.get("evaluation_type", ""),
             )
             results.append(result)
         return results

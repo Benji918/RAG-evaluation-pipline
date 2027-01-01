@@ -32,9 +32,16 @@ def run_evaluation() -> None:
     loader = AnimeDataLoader(
         sample_size=document_sample_size,
         pdf_path=artifacts_dir / "anime_catalog_sample.pdf",
+        csv_path=artifacts_dir / "anime_catalog.csv",
     )
     documents = loader.load_data()
-    evaluation_queries = AnimeBenchmarkLoader(sample_size=query_sample_size).load_data()
+    indexed_anime_ids = {
+        str(document.metadata["anime_id"]) for document in documents
+    }
+    evaluation_queries = AnimeBenchmarkLoader(
+        sample_size=query_sample_size,
+        anime_ids=indexed_anime_ids,
+    ).load_data()
     if not evaluation_queries:
         raise ValueError("The downloaded anime catalog produced no evaluation queries")
 
@@ -74,7 +81,12 @@ def run_evaluation() -> None:
         logger.info(
             "Mean scores: %s",
             evaluation_df[
-                ["retrieval_title_hit_at_k", "groundedness", "citation_validity"]
+                [
+                    "retrieval_title_hit_at_k",
+                    "ground_truth_match",
+                    "groundedness",
+                    "citation_validity",
+                ]
             ].mean().round(3).to_dict(),
         )
     finally:
