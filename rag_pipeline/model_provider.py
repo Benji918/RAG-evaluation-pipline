@@ -42,11 +42,23 @@ class EmbeddingProvider:
         )
 
     def get_embedding_provider(self) -> Embeddings:
+        # Small transformer models contend on high core counts; capping threads
+        # roughly doubles CPU encoding throughput. Override with TORCH_NUM_THREADS.
+        import torch
+
+        torch_threads = int(
+            os.getenv("TORCH_NUM_THREADS", str(min(4, os.cpu_count() or 1)))
+        )
+        if torch_threads > 0:
+            torch.set_num_threads(torch_threads)
         model_kwargs = {}
         if token := os.getenv("HF_TOKEN"):
             model_kwargs["token"] = token
         return HuggingFaceEmbeddings(
             model_name=self.model_name,
             model_kwargs=model_kwargs,
-            encode_kwargs={"normalize_embeddings": True},
+            encode_kwargs={
+                "normalize_embeddings": True,
+                "batch_size": int(os.getenv("EMBEDDING_BATCH_SIZE", "64")),
+            },
         )

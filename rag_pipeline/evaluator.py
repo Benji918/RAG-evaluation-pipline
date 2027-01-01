@@ -26,6 +26,38 @@ def _normalized_title(value: str) -> str:
     return "".join(character for character in normalized if character.isalnum())
 
 
+def _ground_truth_match(
+    answer: str,
+    expected_answers: list[str],
+    evaluation_type: str,
+) -> float:
+    usable_answers = [
+        str(answer).strip()
+        for answer in expected_answers
+        if str(answer).strip()
+    ]
+    if not usable_answers:
+        return 0.0
+
+    normalized_answer = _normalized_title(answer)
+    normalized_expected = [
+        _normalized_title(expected)
+        for expected in usable_answers
+        if _normalized_title(expected)
+    ]
+    if not normalized_expected:
+        return 0.0
+
+    matched = sum(
+        1
+        for expected in normalized_expected
+        if expected in normalized_answer
+    )
+    if evaluation_type == "recommendation":
+        return float(matched / len(normalized_expected))
+    return float(matched == len(normalized_expected))
+
+
 class RAGEvaluator:
     """Scores catalog retrieval, answer grounding, and citation validity."""
 
@@ -123,18 +155,31 @@ class RAGEvaluator:
                     "evaluation_type": result.get("evaluation_type", ""),
                     "retrieved_titles": result["retrieved_titles"],
                     "retrieved_source_ids": result["retrieved_source_ids"],
+                    "retrieved_source_references": result.get(
+                        "retrieved_source_references",
+                        [
+                            source_id
+                            for source_id in result["retrieved_source_ids"]
+                        ],
+                    ),
+                    "expected_source_references": [
+                        (
+                            f"{source_id} ({result['expected_title']})"
+                            if result["expected_title"]
+                            else source_id
+                        )
+                        for source_id in expected_source_ids
+                    ],
                     "citations": citations,
                     "contexts": result["contexts"],
                     "ground_truth": result["ground_truth"],
                     "retrieval_title_hit_at_k": float(
                         _normalized_title(result["expected_title"]) in retrieved_titles
                     ),
-                    "ground_truth_match": float(
-                        bool(expected_answers)
-                        and all(
-                            _normalized_title(expected) in _normalized_title(result["answer"])
-                            for expected in expected_answers
-                        )
+                    "ground_truth_match": _ground_truth_match(
+                        result["answer"],
+                        expected_answers,
+                        result.get("evaluation_type", ""),
                     ),
                     "groundedness": groundedness,
                     "groundedness_reason": reason,
@@ -213,6 +258,16 @@ class RAGEvaluator:
                         "evaluation_type": result["evaluation_type"],
                         "expected_title": result["expected_title"],
                         "expected_source_ids": result["expected_source_ids"],
+                        "expected_source_references": (
+                            [
+                                (
+                                    f"{source_id} ({result['expected_title']})"
+                                    if result["expected_title"]
+                                    else source_id
+                                )
+                                for source_id in result["expected_source_ids"]
+                            ]
+                        ),
                     },
                     expected_output={
                         "anime": result["expected_title"],
@@ -239,8 +294,10 @@ class RAGEvaluator:
                 "contexts": [],
                 "retrieved_titles": [],
                 "retrieved_source_ids": [],
+                "retrieved_source_references": [],
                 "citations": [],
                 "expected_answers": item.expected_output.get("answers", []),
+                "evaluation_type": item.input.get("evaluation_type", ""),
             }
 
         def metric(name: str):
@@ -259,16 +316,15 @@ class RAGEvaluator:
                     comment = "Expected anime title present in top-k retrieved records"
                 elif name == "ground_truth_match":
                     expected_answers = output.get("expected_answers", [])
-                    normalized_answer = _normalized_title(output["answer"])
-                    value = float(
-                        bool(expected_answers)
-                        and all(
-                            _normalized_title(expected) in normalized_answer
-                            for expected in expected_answers
-                            if expected
-                        )
+                    value = _ground_truth_match(
+                        output.get("answer", ""),
+                        expected_answers,
+                        input.get("evaluation_type", ""),
                     )
-                    comment = "Every CSV-grounded expected answer appears in the RAG answer"
+                    if input.get("evaluation_type") == "recommendation":
+                        comment = "Fraction of CSV-grounded recommendations named in the RAG answer"
+                    else:
+                        comment = "Every CSV-grounded expected answer appears in the RAG answer"
                 else:
                     citations = output["citations"]
                     expected_source_ids = input.get("expected_source_ids", [])

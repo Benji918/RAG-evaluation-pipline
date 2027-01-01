@@ -156,7 +156,7 @@ stores its exact expected answer(s), anime source ID(s), and question type.
 | Metric | Range | Meaning |
 | --- | --- | --- |
 | `retrieval_title_hit_at_k` | 0 or 1 | Whether the expected anime title appears among the top-k retrieved catalog titles |
-| `ground_truth_match` | 0 or 1 | Whether every expected name, nickname, or recommendation from the source CSV appears in the answer |
+| `ground_truth_match` | 0 to 1 | 1 when an exact character/name/nickname answer contains every expected value; recommendation answers receive fraction coverage for the expected recommended titles |
 | `groundedness` | 0 to 1 | LLM-judge estimate of whether answer claims are supported by retrieved catalog context |
 | `citation_validity` | 0 or 1 | Whether citations resolve to retrieved records and include an expected anime source ID |
 

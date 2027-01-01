@@ -15,6 +15,9 @@ logger = logging.getLogger(__name__)
 
 PROMPT_NAME = "anime-rag-answer"
 PROMPT_LABEL = os.getenv("LANGFUSE_PROMPT_LABEL", "production")
+# Chroma limits each write to SQLite's max variable count / columns per row
+# (5461 for local SQLite), so large indexing runs must be split into batches.
+ADD_BATCH_SIZE = int(os.getenv("CHROMA_ADD_BATCH_SIZE", "1024"))
 CHAT_PROMPT = [
     {
         "role": "system",
@@ -22,6 +25,11 @@ CHAT_PROMPT = [
             "You are an anime catalog assistant. Answer anime questions and provide "
             "recommendations using only the supplied catalog context. For recommendations, "
             "explain which supplied genres, themes, or synopsis details make each title relevant. "
+            "Do not synthesize an answer from similarity alone when the question asks for a "
+            "specific fact or relationship that is not present in the supplied context. "
+            "If the required character, nickname, anime recommendation, or relationship is "
+            "missing, clearly state: \"I do not have enough evidence in the supplied catalog "
+            "context to answer that.\" "
             "Cite every factual claim with its exact source ID in square brackets, such as "
             "[ANIME-2928]. Never invent titles, ratings, release years, plot details, or citations. "
             "If the catalog does not contain enough evidence, say so clearly.\n\n"
@@ -71,8 +79,10 @@ class RAGPipeline:
     def build_vector_store(self, documents: list[Document]) -> None:
         if not documents:
             raise ValueError("Cannot build the anime vector store without documents")
+        embedding_model = getattr(self.embedding_provider, "model_name", "") or ""
         ids = [
             hashlib.sha256(
+                f"{embedding_model}:"
                 f"{document.metadata.get('source_id', '')}:"
                 f"{document.metadata.get('chunk_index', 0)}:"
                 f"{document.page_content}".encode("utf-8")
@@ -89,7 +99,9 @@ class RAGPipeline:
         expected_ids = set(ids)
         stale_ids = existing_ids.difference(expected_ids)
         if stale_ids:
-            self.vectorstore.delete(ids=list(stale_ids))
+            stale_list = list(stale_ids)
+            for start in range(0, len(stale_list), ADD_BATCH_SIZE):
+                self.vectorstore.delete(ids=stale_list[start : start + ADD_BATCH_SIZE])
         missing_ids = expected_ids.difference(existing_ids)
         if missing_ids:
             new_documents = [
@@ -99,7 +111,22 @@ class RAGPipeline:
             new_ids = [
                 document_id for document_id in ids if document_id in missing_ids
             ]
-            self.vectorstore.add_documents(new_documents, ids=new_ids)
+            max_batch_size = getattr(
+                self.vectorstore._client, "get_max_batch_size", lambda: ADD_BATCH_SIZE
+            )()
+            batch_size = max(1, min(ADD_BATCH_SIZE, max_batch_size))
+            total_batches = (len(new_documents) + batch_size - 1) // batch_size
+            for batch_index, start in enumerate(range(0, len(new_documents), batch_size), start=1):
+                self.vectorstore.add_documents(
+                    new_documents[start : start + batch_size],
+                    ids=new_ids[start : start + batch_size],
+                )
+                logger.info(
+                    "Embedded and indexed batch %s/%s (%s chunks)",
+                    batch_index,
+                    total_batches,
+                    min(batch_size, len(new_documents) - start),
+                )
         logger.info(
             "Chroma collection %s now contains %s anime chunks",
             self.collection_name,
@@ -114,6 +141,17 @@ class RAGPipeline:
     @staticmethod
     def _source_ids(documents: list[Document]) -> list[str]:
         return list(dict.fromkeys(str(document.metadata["source_id"]) for document in documents))
+
+    @staticmethod
+    def _source_references(documents: list[Document]) -> list[str]:
+        references = []
+        for document in documents:
+            source_id = str(document.metadata["source_id"])
+            title = str(document.metadata["title"]).strip()
+            reference = f"{source_id} ({title})" if title else source_id
+            if reference not in references:
+                references.append(reference)
+        return references
 
     def _messages(self, question: str, documents: list[Document]) -> list[dict[str, str]]:
         context = "\n\n".join(
@@ -213,6 +251,7 @@ class RAGPipeline:
             "answer": answer,
             "contexts": [document.page_content for document in documents],
             "retrieved_source_ids": self._source_ids(documents),
+            "retrieved_source_references": self._source_references(documents),
             "retrieved_titles": list(
                 dict.fromkeys(
                     title

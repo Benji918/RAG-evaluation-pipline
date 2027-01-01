@@ -11,7 +11,7 @@ from langchain_core.documents import Document
 
 from rag_pipeline.dataloader import AnimeDataLoader
 from rag_pipeline.evaluation_data import AnimeBenchmarkLoader
-from rag_pipeline.evaluator import RAGEvaluator
+from rag_pipeline.evaluator import RAGEvaluator, _ground_truth_match
 from rag_pipeline.monitoring import get_langfuse_client
 from rag_pipeline.pipeline import RAGPipeline
 
@@ -223,6 +223,19 @@ class AnimeBenchmarkLoaderTests(unittest.TestCase):
 
 
 class ChromaPipelineTests(unittest.TestCase):
+    def test_source_references_include_anime_titles(self) -> None:
+        document = Document(
+            page_content="Overlord III context.",
+            metadata={
+                "source_id": "ANIME-37675",
+                "title": "Overlord III",
+            },
+        )
+        self.assertEqual(
+            RAGPipeline._source_references([document]),
+            ["ANIME-37675 (Overlord III)"],
+        )
+
     def test_retrieves_catalog_record_and_returns_its_citation(self) -> None:
         class FakeEmbeddings(Embeddings):
             def embed_documents(self, texts):
@@ -256,12 +269,42 @@ class ChromaPipelineTests(unittest.TestCase):
             record_count = len(rag.vectorstore.get()["ids"])
 
         self.assertEqual(result["retrieved_source_ids"], ["ANIME-00001"])
+        self.assertEqual(
+            result["retrieved_source_references"],
+            ["ANIME-00001 (Sample Anime)"],
+        )
         self.assertEqual(result["citations"], ["ANIME-00001"])
         self.assertEqual(result["retrieved_titles"], ["Sample Anime", "Sample Show"])
         self.assertEqual(record_count, 1)
 
 
 class CitationAndEvaluationTests(unittest.TestCase):
+    def test_ground_truth_matching_handles_exact_and_partial_recommendations(self) -> None:
+        self.assertEqual(
+            _ground_truth_match(
+                "Alice is in Example Anime",
+                ["Alice"],
+                "character_work",
+            ),
+            1.0,
+        )
+        self.assertEqual(
+            _ground_truth_match(
+                "The supplied catalog does not contain enough evidence.",
+                ["Alice"],
+                "character_name",
+            ),
+            0.0,
+        )
+        self.assertEqual(
+            _ground_truth_match(
+                "Recommended: Blue Anime and Red Anime",
+                ["Blue Anime", "Red Anime", "Green Anime"],
+                "recommendation",
+            ),
+            0.6666666666666666,
+        )
+
     def test_extracts_only_formatted_catalog_citations(self) -> None:
         self.assertEqual(
             RAGPipeline._extract_citations(
