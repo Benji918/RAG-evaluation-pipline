@@ -20,7 +20,7 @@ parameters:
   query_sample_size:
     type: integer
     default: 5
-    description: "Number of independent test-set questions to evaluate (5 chat + 5 judge LLM calls)."
+    description: "Number of CSV-grounded questions to evaluate (5 chat + up to 5 judge LLM calls)."
   enable_langfuse:
     type: enum
     enum: ["false", "true"]
@@ -66,6 +66,9 @@ jobs:
       - store_artifacts:
           path: artifacts/anime_catalog_sample.pdf
           destination: anime_catalog_sample.pdf
+      - store_artifacts:
+          path: artifacts/anime_catalog.csv
+          destination: anime_catalog.csv
       - store_artifacts:
           path: artifacts/anime_rag_evaluation.csv
           destination: anime_rag_evaluation.csv
